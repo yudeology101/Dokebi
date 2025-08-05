@@ -1,0 +1,323 @@
+<script type="text/javascript">
+        var gk_isXlsx = false;
+        var gk_xlsxFileLookup = {};
+        var gk_fileData = {};
+        function filledCell(cell) {
+          return cell !== '' && cell != null;
+        }
+        function loadFileData(filename) {
+        if (gk_isXlsx && gk_xlsxFileLookup[filename]) {
+            try {
+                var workbook = XLSX.read(gk_fileData[filename], { type: 'base64' });
+                var firstSheetName = workbook.SheetNames[0];
+                var worksheet = workbook.Sheets[firstSheetName];
+
+                // Convert sheet to JSON to filter blank rows
+                var jsonData = XLSX.utils.sheet_to_json(worksheet, { header: 1, blankrows: false, defval: '' });
+                // Filter out blank rows (rows where all cells are empty, null, or undefined)
+                var filteredData = jsonData.filter(row => row.some(filledCell));
+
+                // Heuristic to find the header row by ignoring rows with fewer filled cells than the next row
+                var headerRowIndex = filteredData.findIndex((row, index) =>
+                  row.filter(filledCell).length >= filteredData[index + 1]?.filter(filledCell).length
+                );
+                // Fallback
+                if (headerRowIndex === -1 || headerRowIndex > 25) {
+                  headerRowIndex = 0;
+                }
+
+                // Convert filtered JSON back to CSV
+                var csv = XLSX.utils.aoa_to_sheet(filteredData.slice(headerRowIndex)); // Create a new sheet from filtered array of arrays
+                csv = XLSX.utils.sheet_to_csv(csv, { header: 1 });
+                return csv;
+            } catch (e) {
+                console.error(e);
+                return "";
+            }
+        }
+        return gk_fileData[filename] || "";
+        }
+        </script><!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Golf Management Software</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      margin: 0;
+      padding: 20px;
+      background-color: #f4f4f4;
+    }
+    .container {
+      max-width: 1200px;
+      margin: 0 auto;
+    }
+    .section {
+      margin-bottom: 20px;
+      padding: 15px;
+      background-color: #fff;
+      border: 1px solid #ccc;
+    }
+    .tee-sheet, .starter-sheet {
+      display: grid;
+      grid-template-columns: repeat(24, 1fr);
+      gap: 2px;
+      background-color: #ddd;
+      padding: 10px;
+    }
+    .time-slot, .starter-slot {
+      height: 50px;
+      background-color: #fff;
+      border: 1px solid #ccc;
+      text-align: center;
+      padding: 5px;
+      cursor: pointer;
+      transition: background-color 0.3s;
+    }
+    .time-slot.booked, .starter-slot.booked {
+      background-color: #ffcccc;
+      cursor: not-allowed;
+    }
+    .time-slot.available:hover, .starter-slot.available:hover {
+      background-color: #ccffcc;
+    }
+    .controls, .event-controls, .product-controls {
+      margin-bottom: 10px;
+    }
+    button, input, select {
+      padding: 5px 10px;
+      margin-right: 10px;
+    }
+    button {
+      background-color: #4CAF50;
+      color: white;
+      border: none;
+      cursor: pointer;
+    }
+    button:hover {
+      background-color: #45a049;
+    }
+    #dashboard, #report, #inventory-report, #tee-display {
+      margin-top: 10px;
+      padding: 10px;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <!-- Booking Portal -->
+    <div class="section">
+      <h2>Online Booking Portal</h2>
+      <div class="controls">
+        <select id="userType">
+          <option value="member">Member</option>
+          <option value="visitor">Visitor</option>
+          <option value="agency">Agency</option>
+        </select>
+        <select id="bookingType">
+          <option value="greenFee">Green Fee</option>
+          <option value="restaurant">Restaurant Table</option>
+          <option value="activity">Activity</option>
+          <option value="lesson">Lesson</option>
+          <option value="range">Range Balls</option>
+        </select>
+        <input type="number" id="players" min="1" placeholder="Players">
+        <button onclick="bookItem()">Book & Pay</button>
+      </div>
+      <div class="tee-sheet" id="teeSheet"></div>
+    </div>
+
+    <!-- Starter Sheet & Tee Display -->
+    <div class="section">
+      <h2>Starter Sheet & Tee Display</h2>
+      <div class="starter-sheet" id="starterSheet"></div>
+      <div id="tee-display"></div>
+    </div>
+
+    <!-- Event Management -->
+    <div class="section">
+      <h2>Event Management</h2>
+      <div class="event-controls">
+        <select id="eventType">
+          <option value="tournament">Tournament</option>
+          <option value="training">Training Session</option>
+          <option value="wedding">Wedding</option>
+          <option value="dinner">Dinner</option>
+          <option value="camp">Summer Camp</option>
+        </select>
+        <input type="date" id="eventDate">
+        <button onclick="scheduleEvent()">Schedule Event</button>
+      </div>
+      <div id="eventList"></div>
+    </div>
+
+    <!-- Customer Dashboard -->
+    <div class="section">
+      <h2>Customer Dashboard</h2>
+      <div id="dashboard"></div>
+    </div>
+
+    <!-- Pro Shop -->
+    <div class="section">
+      <h2>Pro Shop Management</h2>
+      <div class="product-controls">
+        <input type="text" id="productName" placeholder="Product Name">
+        <input type="text" id="variant" placeholder="Variant (e.g., Size/Color)">
+        <input type="number" id="stock" placeholder="Initial Stock">
+        <button onclick="addProduct()">Add Product</button>
+        <button onclick="updateInventory()">Update Inventory</button>
+      </div>
+      <div id="inventory"></div>
+      <div id="inventory-report"></div>
+    </div>
+  </div>
+
+  <script>
+    // Initialize tee sheet and starter sheet
+    const teeSheet = document.getElementById('teeSheet');
+    const starterSheet = document.getElementById('starterSheet');
+    const timeSlots = [];
+    const starterSlots = [];
+    for (let hour = 6; hour < 18; hour++) {
+      for (let minute = 0; minute < 60; minute += 30) {
+        const time = `${hour.toString().padStart(2, '0')}:${minute.toString().padStart(2, '0')}`;
+        const teeSlot = document.createElement('div');
+        teeSlot.className = 'time-slot available';
+        teeSlot.textContent = time;
+        teeSlot.dataset.time = time;
+        teeSheet.appendChild(teeSlot);
+        timeSlots.push(teeSlot);
+
+        const starterSlot = document.createElement('div');
+        starterSlot.className = 'starter-slot available';
+        starterSlot.textContent = time;
+        starterSlot.dataset.time = time;
+        starterSheet.appendChild(starterSlot);
+        starterSlots.push(starterSlot);
+      }
+    }
+
+    let bookedItems = [];
+    let events = [];
+    let products = [];
+    let inventory = {};
+    let noShowRate = 0;
+
+    // Book an item
+    function bookItem() {
+      const userType = document.getElementById('userType').value;
+      const bookingType = document.getElementById('bookingType').value;
+      const players = document.getElementById('players').value || 1;
+      const availableSlots = timeSlots.filter(slot => !slot.classList.contains('booked'));
+      if (availableSlots.length > 0) {
+        const randomSlot = availableSlots[Math.floor(Math.random() * availableSlots.length)];
+        randomSlot.classList.remove('available');
+        randomSlot.classList.add('booked');
+        bookedItems.push({ user: userType, type: bookingType, time: randomSlot.dataset.time, players: players });
+        updateStarterSheet();
+        updateTeeDisplay();
+        sendConfirmation(randomSlot.dataset.time, players);
+        updateDashboard();
+        alert(`Booked ${bookingType} for ${players} player(s) at ${randomSlot.dataset.time}`);
+      } else {
+        alert('No available slots!');
+      }
+    }
+
+    // Update Starter Sheet with Cart Monitoring
+    function updateStarterSheet() {
+      starterSlots.forEach(slot => slot.textContent = slot.dataset.time);
+      bookedItems.forEach(item => {
+        const slot = starterSlots.find(s => s.dataset.time === item.time);
+        if (slot) slot.textContent = `${item.time} - ${Array(item.players).fill('Player').join(', ')}`;
+        if (item.players === 1) slot.textContent += ' + Guest';
+      });
+    }
+
+    // Update Tee Display
+    function updateTeeDisplay() {
+      const display = document.getElementById('tee-display');
+      display.innerHTML = '<h3>1st Tee Display</h3>';
+      bookedItems.forEach(item => {
+        display.innerHTML += `<p>${item.time}: ${Array(item.players).fill('Player').join(', ')}${item.players === 1 ? ' + Guest' : ''}</p>`;
+      });
+    }
+
+    // Mock AI Confirmation (replace with actual API in production)
+    function sendConfirmation(time, players) {
+      const now = new Date();
+      const teeTime = new Date();
+      teeTime.setHours(time.split(':')[0], time.split(':')[1]);
+      const diffHours = (teeTime - now) / (1000 * 60 * 60);
+      if (diffHours <= 2 && diffHours > 0) {
+        alert(`AI Confirmation: Tee time at ${time}. Please confirm ${players} player(s). Reply to update.`);
+      }
+    }
+
+    // Schedule an event
+    function scheduleEvent() {
+      const eventType = document.getElementById('eventType').value;
+      const eventDate = document.getElementById('eventDate').value;
+      if (eventDate) {
+        events.push({ type: eventType, date: eventDate });
+        document.getElementById('eventList').innerHTML += `<p>${eventType} scheduled for ${eventDate}</p>`;
+        alert(`${eventType} scheduled!`);
+      } else {
+        alert('Please select a date!');
+      }
+    }
+
+    // Update Customer Dashboard
+    function updateDashboard() {
+      const dashboard = document.getElementById('dashboard');
+      dashboard.innerHTML = `<h3>My Dashboard</h3>
+        <p>Bookings: ${bookedItems.map(b => `${b.type} at ${b.time} (${b.players} players)`).join(', ')}</p>
+        <p>Promotions: 10% off next green fee!</p>
+        <p>Rules: Play fair, repair divots.</p>
+        <p>Local Rule: Preferred lies within 6 inches.</p>
+        <p>QR Code for Range: [Simulated QR]</p>`;
+    }
+
+    // Add Product and Variant
+    function addProduct() {
+      const productName = document.getElementById('productName').value;
+      const variant = document.getElementById('variant').value;
+      const stock = document.getElementById('stock').value || 0;
+      if (productName && variant) {
+        products.push({ name: productName, variant: variant, stock: parseInt(stock) });
+        inventory[productName + '-' + variant] = parseInt(stock);
+        document.getElementById('inventory').innerHTML += `<p>${productName} (${variant}): ${inventory[productName + '-' + variant]} in stock</p>`;
+        alert(`${productName} (${variant}) added!`);
+      } else {
+        alert('Please enter product name and variant!');
+      }
+    }
+
+    // Update Inventory (Multi-warehouse simulated)
+    function updateInventory() {
+      products.forEach(p => {
+        inventory[p.name + '-' + p.variant] = Math.floor(Math.random() * 20); // Simulate stock update
+      });
+      document.getElementById('inventory').innerHTML = '';
+      products.forEach(p => {
+        document.getElementById('inventory').innerHTML += `<p>${p.name} (${p.variant}): ${inventory[p.name + '-' + variant]} in stock</p>`;
+      });
+      generateInventoryReport();
+    }
+
+    // Generate Inventory Report
+    function generateInventoryReport() {
+      const report = document.getElementById('inventory-report');
+      const totalStock = Object.values(inventory).reduce((a, b) => a + b, 0);
+      noShowRate = Math.random() * 10; // Simulated no-show rate
+      report.innerHTML = `<h3>Pro Shop Report</h3>
+        <p>Total Products: ${products.length}</p>
+        <p>Total Stock: ${totalStock}</p>
+        <p>Average Stock per Product: ${totalStock / products.length || 0}</p>
+        <p>No-Show Rate: ${noShowRate.toFixed(1)}% (Revenue Loss: $${(totalStock * noShowRate / 100).toFixed(2)})</p>`;
+    }
+  </script>
+</body>
+</html>
